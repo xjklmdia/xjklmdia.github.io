@@ -172,19 +172,21 @@
       text-align: center;
     }
 
-    /* Large 600px Stereoscope Map & Panning Cursor */
+    /* Large 600px Optical Spectroscope Map & Panning Cursor */
     .stereoscope {
       position: relative;
       width: 600px;
       height: 600px;
       border-radius: 50%;
       background: #ffffff;
-      border: 2px solid #000000;
-      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.04);
+      border: 2px solid #111827;
+      box-shadow:
+        inset 0 0 36px rgba(0, 0, 0, 0.12),
+        inset 0 0 0 10px rgba(17, 24, 39, 0.04);
       display: flex;
       justify-content: center;
       align-items: center;
-      overflow: hidden; 
+      overflow: hidden;
       cursor: grab;
       user-select: none;
     }
@@ -193,24 +195,44 @@
       cursor: grabbing;
     }
 
+    /* Concentric Saturation Rings & Optical Crosshairs */
     .stereoscope::before {
       content: '';
       position: absolute;
-      width: 400px;
-      height: 400px;
-      border: 1px dashed #000000;
+      inset: 0;
       border-radius: 50%;
+      background:
+        repeating-radial-gradient(circle at center,
+          transparent 0,
+          transparent 68px,
+          rgba(17, 24, 39, 0.14) 69px,
+          transparent 70px),
+        linear-gradient(to right, transparent calc(50% - 0.5px), rgba(17, 24, 39, 0.18) 50%, transparent calc(50% + 0.5px)),
+        linear-gradient(to bottom, transparent calc(50% - 0.5px), rgba(17, 24, 39, 0.18) 50%, transparent calc(50% + 0.5px));
       pointer-events: none;
+      z-index: 2;
     }
 
+    /* Outer Degree / Wavelength Bezel Ticks + Spectral Rim */
     .stereoscope::after {
       content: '';
       position: absolute;
-      width: 150px;
-      height: 150px;
-      border: 1px dashed #000000;
+      inset: 6px;
       border-radius: 50%;
+      border: 2px dashed rgba(17, 24, 39, 0.35);
+      box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.45);
       pointer-events: none;
+      z-index: 2;
+    }
+
+    /* Spectral Wavelength / Degree Labels Ring */
+    .scope-reticle-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 3;
     }
 
     /* SVG Layer for connection cloud beneath the dots */
@@ -246,14 +268,14 @@
     /* Individual Color Dot Style */
     .plot-node {
       position: absolute;
-      width: 14px;
-      height: 14px;
-      margin-left: -7px;
-      margin-top: -7px;
+      width: 11px;
+      height: 11px;
+      margin-left: -5.5px;
+      margin-top: -5.5px;
       cursor: pointer;
       pointer-events: auto;
-      box-shadow: 0 1px 4px rgba(0,0,0,0.2);
-      border: 1.5px solid rgba(255,255,255,0.8);
+      box-shadow: 0 0 6px currentColor, 0 1px 3px rgba(0,0,0,0.28);
+      border: 1px solid rgba(255,255,255,0.85);
       transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.2s, opacity 0.2s;
     }
 
@@ -468,6 +490,7 @@
           <div class="stereoscope-top-bar">
             <div class="stereoscope-controls">
                 <button class="control-btn" id="view-all-btn">View All Pictures</button>
+                <button class="control-btn" id="lumascope-mode-btn" aria-pressed="false">Lumascope: OFF</button>
               </div>
           </div>
 
@@ -475,6 +498,8 @@
             <div class="hero-stereoscope-wrapper">
 
               <div class="stereoscope" id="stereoscope">
+                <!-- Optical Reticle & Degree/Wavelength Calibrations -->
+                <svg class="scope-reticle-svg" id="scope-reticle-svg" viewBox="0 0 600 600"></svg>
                 <!-- SVG Cloud Layer beneath the nodes -->
                 <svg class="cloud-svg-layer" id="cloud-svg-layer">
                   <path class="highlight-cloud" id="highlight-cloud-path" d="" />
@@ -482,7 +507,7 @@
                 <div class="nodes-layer" id="nodes-layer"></div>
               </div>
 
-              <span class="zoom-hint">Scroll to zoom • Drag to pan</span>
+              <span class="zoom-hint">Drag to pan • Double-click to recenter</span>
             </div>
 
             <!-- Metadata Readout Panel -->
@@ -492,6 +517,8 @@
                 <span class="metric-val" id="info-hue">--&deg;</span>
                 <span class="metric-key" style="margin-left: 0.5rem;">SAT</span>
                 <span class="metric-val" id="info-sat">--%</span>
+                <span class="metric-key" style="margin-left: 0.5rem;">LUM</span>
+                <span class="metric-val" id="info-lum">--%</span>
               </div>
               <div class="info-match-row">
                 <div class="selected-color-preview" id="selected-color-badge" style="background-color: #808080;"></div>
@@ -609,15 +636,18 @@
       const cloudPathEl = document.getElementById('highlight-cloud-path');
       const photoImages = Array.from(document.querySelectorAll('.demo-image'));
       const viewAllBtn = document.getElementById('view-all-btn');
+      const lumascopeBtn = document.getElementById('lumascope-mode-btn');
 
       // Metadata UI elements
       const infoHueEl = document.getElementById('info-hue');
       const infoSatEl = document.getElementById('info-sat');
+      const infoLumEl = document.getElementById('info-lum');
       const infoHexEl = document.getElementById('info-hex');
       const infoSwatchEl = document.getElementById('info-swatch');
       const selectedColorBadge = document.getElementById('selected-color-badge');
 
       let activeNodeData = null;
+      let lumascopeEnabled = false;
       let zoomScale = 1.0;
       let panX = 0;
       let panY = 0;
@@ -628,10 +658,73 @@
       let hoverTimer = null;
       const plottedColorNodes = [];
 
-      // Reusable offscreen canvas for fast pixel sampling
+      // Populate Optical Spectroscope Degree & Wavelength Reticle
+      (function buildOpticalReticle() {
+        const reticleSvg = document.getElementById('scope-reticle-svg');
+        if (!reticleSvg) return;
+        const cx = 300, cy = 300;
+        let svgMarkup = '';
+
+        const spectralTargets = {
+          0: '0° / 700nm',
+          30: '30°',
+          60: '60° / 580nm',
+          90: '90°',
+          120: '120° / 530nm',
+          150: '150°',
+          180: '180° / 490nm',
+          210: '210°',
+          240: '240° / 450nm',
+          270: '270°',
+          300: '300° / 410nm',
+          330: '330°'
+        };
+
+        for (let deg = 0; deg < 360; deg += 5) {
+          const rad = ((deg - 90) * Math.PI) / 180;
+          const isMajor = deg % 30 === 0;
+          const isMid = deg % 15 === 0;
+          const rOuter = 296;
+          const rInner = isMajor ? 282 : (isMid ? 287 : 291);
+          const x1 = cx + rInner * Math.cos(rad);
+          const y1 = cy + rInner * Math.sin(rad);
+          const x2 = cx + rOuter * Math.cos(rad);
+          const y2 = cy + rOuter * Math.sin(rad);
+          svgMarkup += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(17,24,39,${isMajor ? 0.55 : 0.25})" stroke-width="${isMajor ? 1.4 : 0.8}" />`;
+
+          if (isMajor) {
+            const rText = 266;
+            const tx = cx + rText * Math.cos(rad);
+            const ty = cy + rText * Math.sin(rad);
+            svgMarkup += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" fill="rgba(17,24,39,0.62)" font-family="monospace" font-size="8.5" font-weight="700" text-anchor="middle" dominant-baseline="middle">${spectralTargets[deg]}</text>`;
+          }
+        }
+
+        // Saturation percentage ring markers along 45° diagonal
+        [25, 50, 75, 100].forEach(pct => {
+          const r = Math.pow(pct / 100, 0.85) * 275;
+          const rad = (-45 * Math.PI) / 180;
+          const lx = cx + r * Math.cos(rad);
+          const ly = cy + r * Math.sin(rad);
+          svgMarkup += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="rgba(17,24,39,0.45)" font-family="monospace" font-size="8" text-anchor="middle">${pct}%</text>`;
+        });
+
+        // Luminance (Luma) ring markers along 135° diagonal (0% shadow center -> 100% highlight rim)
+        [20, 50, 80, 100].forEach(pct => {
+          const r = (pct / 100) * 255;
+          const rad = (45 * Math.PI) / 180;
+          const lx = cx + r * Math.cos(rad);
+          const ly = cy + r * Math.sin(rad);
+          svgMarkup += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="rgba(17,24,39,0.35)" font-family="monospace" font-size="7.5" text-anchor="middle">L${pct}</text>`;
+        });
+
+        reticleSvg.innerHTML = svgMarkup;
+      })();
+
+      // Fast offscreen canvas for pixel sampling
       const sampleCanvas = document.createElement('canvas');
-      sampleCanvas.width = 48;
-      sampleCanvas.height = 48;
+      sampleCanvas.width = 40;
+      sampleCanvas.height = 40;
       const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
 
       // --- Lightbox Setup ---
@@ -720,15 +813,7 @@
 
       window.addEventListener('touchend', () => { isDragging = false; });
 
-      stereoscopeEl.addEventListener('wheel', (e) => {
-        e.preventDefault();
-        const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
-        zoomScale = Math.min(4.0, Math.max(1.0, zoomScale * zoomFactor));
-        if (zoomScale === 1.0) { panX = 0; panY = 0; }
-        updateTransform();
-      }, { passive: false });
-
-      // Double-click stereoscope to reset zoom & pan
+      // Double-click stereoscope to recenter pan
       stereoscopeEl.addEventListener('dblclick', () => {
         zoomScale = 1.0;
         panX = 0;
@@ -750,12 +835,35 @@
         });
         infoHueEl.innerHTML = `--&deg;`;
         infoSatEl.innerHTML = `--%`;
+        if (infoLumEl) infoLumEl.textContent = `--%`;
         infoHexEl.textContent = `#------`;
         infoSwatchEl.style.backgroundColor = '#9ca3af';
         selectedColorBadge.style.backgroundColor = '#808080';
       }
 
       viewAllBtn.addEventListener('click', resetFilter);
+
+      lumascopeBtn.addEventListener('click', () => {
+        lumascopeEnabled = !lumascopeEnabled;
+        lumascopeBtn.setAttribute('aria-pressed', String(lumascopeEnabled));
+        lumascopeBtn.textContent = lumascopeEnabled ? 'Lumascope: ON' : 'Lumascope: OFF';
+        renderSpreadStereoscope();
+        if (activeNodeData) {
+          const matchingNodes = getMatchingNodes(activeNodeData);
+          const matchingImageSet = new Set();
+          document.querySelectorAll('.plot-node').forEach(n => n.classList.remove('highlighted'));
+          matchingNodes.forEach(m => {
+            if (m.domElement) m.domElement.classList.add('highlighted');
+            m.images.forEach(img => matchingImageSet.add(img));
+          });
+          photoImages.forEach(img => {
+            const w = img.closest('.gallery-item-wrapper');
+            w.classList.remove('dimmed');
+            w.classList.toggle('hidden', !matchingImageSet.has(img));
+          });
+          updateCloudForNodes(matchingNodes);
+        }
+      });
 
       // --- Color Math ---
       function rgbToHex(r, g, b) {
@@ -780,20 +888,32 @@
         return [Math.round(h * 360), Math.round(s * 100), Math.round(l * 100)];
       }
 
+      function computeLumaPct(r, g, b) {
+        // Rec. 709 / sRGB relative luminance in 0..100%
+        return Math.round(((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255) * 100);
+      }
+
       function updateMetadataDisplay(item, hexStr) {
+        const luma = item.luma ?? computeLumaPct(item.color.r, item.color.g, item.color.b);
         infoHueEl.innerHTML = `${item.hue}&deg;`;
         infoSatEl.innerHTML = `${item.sat}%`;
+        if (infoLumEl) infoLumEl.textContent = `${luma}%`;
         infoHexEl.textContent = hexStr;
         infoSwatchEl.style.backgroundColor = hexStr;
         selectedColorBadge.style.backgroundColor = hexStr;
       }
 
-      function getMatchingNodes(targetItem, hueThreshold = 14, satThreshold = 20) {
+      function getMatchingNodes(targetItem, hueThreshold = 14, satThreshold = 20, lumThreshold = 18) {
+        const targetLuma = targetItem.luma ?? computeLumaPct(targetItem.color.r, targetItem.color.g, targetItem.color.b);
         return plottedColorNodes.filter(candidate => {
+          const candLuma = candidate.luma ?? computeLumaPct(candidate.color.r, candidate.color.g, candidate.color.b);
           const hueDiff = Math.abs(candidate.hue - targetItem.hue);
           const shortestHue = Math.min(hueDiff, 360 - hueDiff);
           const effectiveHueThreshold = (targetItem.sat < 12 && candidate.sat < 12) ? 180 : hueThreshold;
-          return shortestHue <= effectiveHueThreshold && Math.abs(candidate.sat - targetItem.sat) <= satThreshold;
+          const hueOk = shortestHue <= effectiveHueThreshold;
+          const satOk = Math.abs(candidate.sat - targetItem.sat) <= satThreshold;
+          if (!lumascopeEnabled) return hueOk && satOk;
+          return hueOk && satOk && Math.abs(candLuma - targetLuma) <= lumThreshold;
         });
       }
 
@@ -890,35 +1010,51 @@
 
           tempImg.onload = () => {
             try {
-              sampleCtx.clearRect(0, 0, 48, 48);
-              sampleCtx.drawImage(tempImg, 0, 0, 48, 48);
-              const data = sampleCtx.getImageData(0, 0, 48, 48).data;
+              sampleCtx.clearRect(0, 0, 40, 40);
+              sampleCtx.drawImage(tempImg, 0, 0, 40, 40);
+              const data = sampleCtx.getImageData(0, 0, 40, 40).data;
 
               const colorBuckets = {};
               for (let p = 0; p < data.length; p += 4) {
                 if (data[p + 3] < 128) continue;
-                const qr = Math.min(255, Math.round(data[p] / 24) * 24);
-                const qg = Math.min(255, Math.round(data[p + 1] / 24) * 24);
-                const qb = Math.min(255, Math.round(data[p + 2] / 24) * 24);
+                const qr = Math.min(255, Math.round(data[p] / 20) * 20);
+                const qg = Math.min(255, Math.round(data[p + 1] / 20) * 20);
+                const qb = Math.min(255, Math.round(data[p + 2] / 20) * 20);
                 const key = (qr << 16) | (qg << 8) | qb;
 
                 if (!colorBuckets[key]) {
-                  colorBuckets[key] = { r: qr, g: qg, b: qb, count: 0 };
+                  const chroma = Math.max(qr, qg, qb) - Math.min(qr, qg, qb);
+                  colorBuckets[key] = { r: qr, g: qg, b: qb, count: 0, chroma };
                 }
                 colorBuckets[key].count++;
               }
 
-              const topColors = Object.values(colorBuckets)
+              const allBuckets = Object.values(colorBuckets);
+              const dominantColors = [...allBuckets]
                 .sort((a, b) => b.count - a.count)
-                .slice(0, 6);
+                .slice(0, 8);
+              const chromaAccents = [...allBuckets]
+                .filter(b => b.count >= 2 && b.chroma >= 35)
+                .sort((a, b) => (b.chroma * Math.sqrt(b.count)) - (a.chroma * Math.sqrt(a.count)))
+                .slice(0, 4);
 
-              const topSum = topColors.reduce((acc, c) => acc + c.count, 0) || 1;
+              const combinedMap = new Map();
+              [...dominantColors, ...chromaAccents].forEach(b => {
+                const k = (b.r << 16) | (b.g << 8) | b.b;
+                if (!combinedMap.has(k)) combinedMap.set(k, b);
+              });
+              const topColors = Array.from(combinedMap.values());
+
+              const topSum = dominantColors.slice(0, 4).reduce((acc, c) => acc + c.count, 0) || 1;
               let allocatedPct = 0;
-              const swatches = topColors.map((b, idx, arr) => {
-                const pct = idx === arr.length - 1
-                  ? 100 - allocatedPct
-                  : Math.round((b.count / topSum) * 100);
-                allocatedPct += pct;
+              const swatches = topColors.map((b, idx) => {
+                let pct = 0;
+                if (idx < 4) {
+                  pct = idx === 3
+                    ? Math.max(1, 100 - allocatedPct)
+                    : Math.round((b.count / topSum) * 100);
+                  allocatedPct += pct;
+                }
                 return { r: b.r, g: b.g, b: b.b, pct };
               });
 
@@ -939,13 +1075,14 @@
               });
               wrapper.appendChild(overlay);
 
-              // Merge into global color nodes
+              // Merge only very close neighbors so the spectroscope reveals rich spectral density
               swatches.forEach((swatch) => {
                 const [hue, sat, light] = rgbToHsl(swatch.r, swatch.g, swatch.b);
+                const luma = computeLumaPct(swatch.r, swatch.g, swatch.b);
                 const existingNode = plottedColorNodes.find(n => {
                   const hueDiff = Math.abs(n.hue - hue);
                   const shortestHue = Math.min(hueDiff, 360 - hueDiff);
-                  return shortestHue <= 8 && Math.abs(n.sat - sat) <= 10 && Math.abs(n.light - light) <= 12;
+                  return shortestHue <= 5 && Math.abs(n.sat - sat) <= 8 && Math.abs(n.light - light) <= 10;
                 });
 
                 if (existingNode) {
@@ -956,6 +1093,7 @@
                     hue,
                     sat,
                     light,
+                    luma,
                     color: { r: swatch.r, g: swatch.g, b: swatch.b },
                     domElement: null
                   });
@@ -986,28 +1124,68 @@
         });
       }
 
-      // --- Concurrent Batch Queue ---
-      async function processImagesInBatches(batchSize = 6) {
+      // --- Concurrent Batch Queue (Fast Progressive Render) ---
+      async function processImagesInBatches(batchSize = 12) {
+        let batchIndex = 0;
         for (let i = 0; i < photoImages.length; i += batchSize) {
           const batch = photoImages.slice(i, i + batchSize);
           await Promise.all(batch.map(analyzeImage));
-          renderSpreadStereoscope();
+          batchIndex++;
+          // Render first batch quickly, then every 2nd batch to avoid mid-load DOM churn
+          if (batchIndex === 1 || batchIndex % 2 === 0 || i + batchSize >= photoImages.length) {
+            requestAnimationFrame(renderSpreadStereoscope);
+          }
         }
       }
 
-      // --- Render Polar Stereoscope Nodes (Angle = Hue, Radius = Saturation) ---
+      // --- Render Polar Stereoscope Nodes (Smooth Chroma-Luminance Blending + Gap Filling) ---
       function renderSpreadStereoscope() {
         const fragment = document.createDocumentFragment();
         const centerOffset = 300;
-        const maxBoundaryRadius = 275;
+        const maxBoundaryRadius = 276;
+        const goldenAngle = 2.399963229728653; // ~137.508° for organic phyllotaxis micro-dispersion
 
-        plottedColorNodes.forEach((item) => {
-          const angleRad = ((item.hue - 90) / 360) * 2 * Math.PI;
-          const satCurve = Math.pow(item.sat / 100, 0.85);
-          const radius = satCurve * maxBoundaryRadius;
+        // Sort nodes so high-luminance / saturated nodes layer cleanly over deep tones
+        const sortedNodes = [...plottedColorNodes].sort((a, b) => a.sat - b.sat || a.light - b.light);
 
-          const posX = centerOffset + radius * Math.cos(angleRad);
-          const posY = centerOffset + radius * Math.sin(angleRad);
+        sortedNodes.forEach((item, idx) => {
+          const satNorm = item.sat / 100;     // 0 (B&W / gray) -> 1 (vivid)
+          const lightNorm = item.light / 100; // 0 (pure black) -> 1 (pure white)
+
+          // 1. Smoothly blend pure Hue angle with a Luminance-driven spiral angle as saturation drops.
+          //    When sat = 0% (B&W), tonal values (blacks -> mid-grays -> whites) sweep smoothly around the dial
+          //    instead of piling onto 0° at the dead center.
+          const chromaWeight = Math.min(1, Math.pow(satNorm / 0.28, 1.35));
+          const neutralAngleDeg = 210 + (lightNorm * 300); // Cool deep blacks (~210°) -> warm highlights (~150°/510°)
+          const hueAngleRad = ((item.hue - 90) / 360) * 2 * Math.PI;
+          const neutralAngleRad = ((neutralAngleDeg - 90) / 360) * 2 * Math.PI;
+
+          // Shortest-arc circular interpolation between neutral tonal angle and true chroma hue angle
+          let angleDiff = hueAngleRad - neutralAngleRad;
+          while (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+          while (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
+          const blendedAngleRad = neutralAngleRad + angleDiff * chromaWeight;
+
+          // 2. "Force-push" low-chroma / B&W values outward using tonal contrast (distance from 50% mid-gray)
+          //    plus a subtle phyllotaxis micro-jitter so dense clusters pack into a continuous gradient without dead gaps.
+          const lumaNorm = (item.luma ?? computeLumaPct(item.color.r, item.color.g, item.color.b)) / 100;
+          const tonalPush = Math.abs(lightNorm - 0.5) * 2; // 0 at mid-gray, 1 at pure black/white
+          const chromaRadius = Math.pow(satNorm, 0.72);
+          const neutralRadius = 0.14 + Math.pow(tonalPush, 0.78) * 0.44; // Pushes B&W out into 14%–58% ring band
+          let combinedNormRadius = chromaRadius * chromaWeight + neutralRadius * (1 - chromaWeight);
+
+          // Combined Lumascope mode: blend chroma radius with perceptual luma (shadows inner -> highlights outer)
+          if (lumascopeEnabled) {
+            const lumaRadius = 0.10 + Math.pow(lumaNorm, 0.85) * 0.84;
+            combinedNormRadius = combinedNormRadius * 0.42 + lumaRadius * 0.58;
+          }
+
+          // Tiny deterministic phyllotaxis offset (±5px) prevents exact dot stacking in dense bands
+          const microJitter = (1 - chromaWeight * 0.6) * 5.5 * Math.sin(idx * goldenAngle);
+          const radius = Math.min(maxBoundaryRadius, Math.max(12, combinedNormRadius * maxBoundaryRadius + microJitter));
+
+          const posX = centerOffset + radius * Math.cos(blendedAngleRad);
+          const posY = centerOffset + radius * Math.sin(blendedAngleRad);
 
           const node = document.createElement('div');
           node.className = 'plot-node';
@@ -1017,7 +1195,7 @@
 
           const imageCount = item.images.length;
           if (imageCount > 1) {
-            const size = Math.min(13 + imageCount * 1.4, 24);
+            const size = Math.min(11 + imageCount * 1.3, 22);
             node.style.width = `${size}px`;
             node.style.height = `${size}px`;
             node.style.marginLeft = `${-size / 2}px`;
@@ -1026,6 +1204,7 @@
 
           const hexStr = rgbToHex(item.color.r, item.color.g, item.color.b);
           node.style.backgroundColor = hexStr;
+          node.style.color = hexStr;
 
           const brightness = (item.color.r * 299 + item.color.g * 587 + item.color.b * 114) / 1000;
           if (brightness < 45) node.style.borderColor = 'rgba(255, 255, 255, 0.85)';
@@ -1109,7 +1288,7 @@
         }
       });
 
-      processImagesInBatches(6);
+      processImagesInBatches(12);
     });
 
     document.addEventListener('contextmenu', (e) => {
